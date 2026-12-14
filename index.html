@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>石器打製模擬 Lithic Knapping — 貝殼狀斷裂</title>
+<style>
+:root{--bg:#14161a;--panel:#1f232b;--panel2:#272d38;--ink:#e8ecf2;--mut:#9aa7ba;--acc:#e0a83c;--acc2:#5cc8a0;--line:#39424f;--bad:#e05c4c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,"Noto Sans TC",sans-serif;line-height:1.55}
+header{padding:22px 16px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:1.7rem}h1 span{color:var(--acc)}
+.sub{color:var(--mut);margin:.3em 0 0}.wrap{max-width:1080px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{margin:0 0 10px;font-size:1.05rem;color:var(--acc)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+label{display:block;font-size:.86rem;color:var(--mut)}label b{color:var(--ink);float:right}
+input[type=range]{width:100%;accent-color:var(--acc)}select,input[type=number]{width:100%;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+button{background:var(--acc);color:#1d160a;border:0;border-radius:9px;padding:10px 14px;font-weight:700;cursor:pointer;font-size:.95rem}
+button.ghost{background:var(--panel2);color:var(--ink);border:1px solid var(--line)}button:active{transform:translateY(1px)}
+.btns{display:flex;flex-wrap:wrap;gap:9px;margin-top:12px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.stat{background:var(--panel2);border-radius:10px;padding:10px}.stat .v{font-size:1.3rem;font-weight:800;color:var(--acc)}
+.stat .k{font-size:.78rem;color:var(--mut)}canvas{width:100%;height:auto;display:block;background:#191d24;border-radius:10px}
+table{border-collapse:collapse;width:100%;font-size:.84rem}th,td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:right}
+th:first-child,td:first-child{text-align:left}.scroll{overflow-x:auto;max-height:320px;overflow-y:auto}
+.note{color:var(--mut);font-size:.86rem}.ok{color:var(--acc2);font-weight:700}.warn{color:var(--bad);font-weight:700}
+.bar{height:12px;background:var(--panel2);border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc2),var(--acc))}
+footer{max-width:1080px;margin:auto;padding:0 16px 28px;color:var(--mut);font-size:.82rem}
+</style>
+</head>
+<body>
+<header>
+<h1>🪨 石器打製模擬 <span>Lithic Knapping</span></h1>
+<p class="sub">敲擊虛擬燧石石核：台面角、打擊力道與 Hertzian 錐傳播決定石片大小、形狀與終止型態，並逐步縮減石核。此為簡化斷裂模型的教學示意，非真實材料力學模擬。</p>
+</header>
+<div class="wrap">
+<section class="card"><h2>① 打擊參數</h2>
+<div class="grid">
+<label>台面角（外台面角）<b id="vAngle">78°</b><input id="inAngle" type="range" min="45" max="115" step="1" value="78"></label>
+<label>打擊能量 <b id="vEnergy">6.0 J</b><input id="inEnergy" type="range" min="0.5" max="20" step="0.5" value="6"></label>
+<label>打擊點距台面邊緣 <b id="vDepth">8 mm</b><input id="inDepth" type="range" min="2" max="20" step="1" value="8"></label>
+<label>石材
+<select id="inMat">
+<option value="flint">燧石 Flint（細緻、易剝片）</option>
+<option value="obsidian">黑曜石 Obsidian（極銳利、脆）</option>
+<option value="quartzite">石英岩 Quartzite（堅韌、粗糙）</option>
+<option value="basalt">玄武岩 Basalt（堅硬）</option>
+</select></label>
+<label>石錘
+<select id="inHammer">
+<option value="hard">硬石錘（集中衝擊）</option>
+<option value="soft">軟石錘（分散衝擊）</option>
+<option value="antler">鹿角錘（彈性、薄片）</option>
+</select></label>
+<label>隨機種子<input id="inSeed" type="number" value="7"></label>
+</div>
+<div class="btns">
+<button id="btnStrike">🔨 打擊一下</button>
+<button id="btnAuto" class="ghost">連續打擊 10 次</button>
+<button id="btnReset" class="ghost">換一顆新石核</button>
+</div>
+<p class="note" id="predict"></p>
+<p class="note" id="lastMsg">調整參數後打擊。經驗法則：台面角約 70–85°、打擊點略離邊緣，最容易剝下完整羽毛狀終止的石片；角度太鈍又太輕會鉸鏈/階梯終止，太猛會過衝（overshot）甚至震碎。</p>
+</section>
+
+<section class="card"><h2>石核狀態</h2>
+<div class="stats">
+<div class="stat"><div class="v" id="stMass">–</div><div class="k">石核質量（g）</div></div>
+<div class="stat"><div class="v" id="stSize">–</div><div class="k">石核高 × 寬（mm）</div></div>
+<div class="stat"><div class="v" id="stFlakes">–</div><div class="k">已剝石片 / 可用石片</div></div>
+<div class="stat"><div class="v" id="stEff">–</div><div class="k">原料利用率（可用石片質量比）</div></div>
+<div class="stat"><div class="v" id="stScars">–</div><div class="k">片疤數 / 失敗次數</div></div>
+</div>
+<p class="note">石核剩餘比例</p><div class="bar"><i id="massBar" style="width:100%"></i></div>
+</section>
+
+<section class="card"><h2>斷裂剖面示意（Hertzian 錐 + 貝殼狀裂紋路徑）</h2>
+<canvas id="cvCore" width="980" height="460"></canvas>
+<p class="note">紅點 = 打擊點；虛線 = Hertzian 錐面（半角由石材 Poisson 比決定）；曲線 = 裂紋沿貝殼狀路徑傳播至終止點。圖為示意，非比例精確圖。</p>
+</section>
+
+<section class="card"><h2>剝片紀錄</h2><div class="scroll"><table id="tblFlakes"></table></div></section>
+
+<section class="card"><h2>模型說明（教學模型）</h2>
+<p class="note">簡化模型：石片長度隨打擊能量的平方根成長，受台面角效率函數（最佳約 78°）與打擊深度調節，並以石核高度為上限；寬度由 Hertzian 錐擴張角決定，厚度與打擊深度及石錘硬度相關。終止型態依「裂紋驅動力 vs 石材韌性」判定：驅動不足 → 鉸鏈（hinge）或階梯（step）終止；適中 → 羽毛（feather）；過強且裂紋貫穿石核 → 過衝（overshot）；能量遠超臨界 → 震碎（shattered）。質量守恆：石核 + 石片 + 碎屑 = 初始質量。真實打製涉及三維應力場與材料微缺陷，本頁僅供概念學習。</p>
+</section>
+</div>
+<footer>免責聲明：本網站為非營利教育用途，斷裂模型為簡化教學示意（示意/教學模型/範例），數值不代表真實實驗量測。實際石器打製請配戴護目鏡並在安全場地進行。</footer>
+
+<script>
+"use strict";
+function mulberry32(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function clamp(x,a,b){return Math.min(b,Math.max(a,x));}
+function sigmoid(x){return 1/(1+Math.exp(-x));}
+
+const MATERIALS={
+  flint:    {name:"燧石",density:2.60,toughness:1.00,poisson:0.20,quality:1.00},
+  obsidian: {name:"黑曜石",density:2.35,toughness:0.72,poisson:0.22,quality:1.12},
+  quartzite:{name:"石英岩",density:2.65,toughness:1.45,poisson:0.17,quality:0.82},
+  basalt:   {name:"玄武岩",density:2.90,toughness:1.30,poisson:0.25,quality:0.88}
+};
+const HAMMERS={
+  hard:  {name:"硬石錘",spread:1.00,thin:1.10,cone:1.00},
+  soft:  {name:"軟石錘",spread:1.18,thin:0.82,cone:1.12},
+  antler:{name:"鹿角錘",spread:1.28,thin:0.68,cone:1.20}
+};
+/* Hertzian cone half-angle (deg): stiffer (low Poisson) -> wider cone; schematic relation */
+function coneHalfAngle(material){
+  const m=MATERIALS[material]||MATERIALS.flint;
+  return clamp(68-90*(m.poisson-0.15),42,72);
+}
+/* angle efficiency: peak near 78 deg, falls off both sides */
+function angleEfficiency(angleDeg){
+  const d=(angleDeg-78)/26;return Math.exp(-0.5*d*d);
+}
+/*
+ Deterministic prediction of a strike.
+ params: {angle, energy(J), depth(mm), material, hammer, coreHeight, coreWidth, coreMass}
+ Returns flake geometry + termination + success probability.
+*/
+function predictFlake(p){
+  const mat=MATERIALS[p.material]||MATERIALS.flint;
+  const ham=HAMMERS[p.hammer]||HAMMERS.hard;
+  const eff=angleEfficiency(p.angle);
+  const depthFactor=clamp(0.45+0.09*p.depth,0.5,1.45);      // deeper strike -> bigger flake, saturating
+  const drive=Math.sqrt(Math.max(p.energy,0))*eff*depthFactor*mat.quality/Math.sqrt(mat.toughness);
+  // unconstrained crack run length (mm)
+  let length=24*drive*ham.spread;
+  // initiation: too obtuse / too weak / too shallow -> may not initiate
+  const initLogit=-2.2+0.55*Math.sqrt(Math.max(p.energy,0))+2.6*eff+0.10*p.depth-1.4*Math.max(0,(p.angle-92)/10)-1.1*(mat.toughness-1);
+  const pInit=sigmoid(initLogit);
+  // termination from drive relative to core height
+  const ratio=length/Math.max(p.coreHeight,1);
+  let termination;
+  if(p.energy>16*mat.toughness&&eff>0.55)termination="shattered";
+  else if(ratio>1.06)termination="overshot";
+  else if(ratio>0.55)termination="feather";
+  else if(ratio>0.34)termination="hinge";
+  else termination="step";
+  if(termination==="overshot")length=p.coreHeight*1.02;
+  if(termination==="hinge")length*=0.82;
+  if(termination==="step")length*=0.62;
+  if(termination==="shattered")length*=0.7;
+  length=clamp(length,2,p.coreHeight*1.05);
+  const cone=coneHalfAngle(p.material)*ham.cone;
+  let width=clamp(2*length*Math.tan((90-cone)*Math.PI/180)*0.55+0.6*p.depth,4,p.coreWidth*1.05);
+  if(termination==="shattered")width*=0.6;
+  const thickness=clamp((1.6+0.55*p.depth)*ham.thin*(0.7+0.3*eff),1.2,26);
+  // flake mass: lens-shaped volume approx (mm^3 -> cm^3) * density
+  let mass=mat.density*(length*width*thickness*0.42)/1000;
+  mass=Math.min(mass,p.coreMass*0.85);
+  const usable=(termination==="feather"||termination==="overshot")&&length>=28&&thickness<=14;
+  return{length,width,thickness,mass,termination,pInit,efficiency:eff,coneHalfAngle:cone,usable,drive};
+}
+function createCore(material){
+  const mat=MATERIALS[material]||MATERIALS.flint;
+  const height=118,width=92,depth=78;
+  const mass=mat.density*(height*width*depth*0.52)/1000; // rounded cobble approx
+  return{material,height,width,depth,mass,initialMass:mass,initialHeight:height,initialWidth:width,
+    scars:0,failures:0,flakes:[],debrisMass:0,strikes:0,exhausted:false};
+}
+/* Stochastic strike: mutates core, returns record. Mass is conserved. */
+function strike(core,params,rng){
+  rng=rng||Math.random;
+  const pred=predictFlake(Object.assign({},params,{material:core.material,
+    coreHeight:core.height,coreWidth:core.width,coreMass:core.mass}));
+  core.strikes++;
+  const roll=rng();
+  if(core.exhausted||core.mass<25||core.height<26){
+    core.exhausted=true;core.failures++;
+    return{ok:false,reason:"exhausted",termination:"none",length:0,width:0,thickness:0,mass:0,usable:false,pInit:pred.pInit};
+  }
+  if(roll>pred.pInit){
+    // failed initiation: small crushed debris only
+    const debris=Math.min(core.mass*0.01,0.4+rng()*1.2);
+    core.mass-=debris;core.debrisMass+=debris;core.failures++;
+    const rec={ok:false,reason:"no-initiation",termination:"crushed",length:0,width:0,thickness:0,mass:0,debris,usable:false,pInit:pred.pInit,angle:params.angle,energy:params.energy};
+    core.flakes.push(rec);return rec;
+  }
+  // apply variability
+  const varF=0.86+0.28*rng();
+  let length=clamp(pred.length*varF,2,core.height*1.05);
+  let width=clamp(pred.width*(0.9+0.2*rng()),3,core.width*1.05);
+  let thickness=clamp(pred.thickness*(0.88+0.24*rng()),1,28);
+  const mat=MATERIALS[core.material];
+  let mass=Math.min(mat.density*(length*width*thickness*0.42)/1000,core.mass*0.8);
+  const debris=mass*(pred.termination==="shattered"?0.35:0.06)*(0.5+rng());
+  const removed=Math.min(mass+debris,core.mass*0.9);
+  const scale=removed/(mass+debris);mass*=scale;
+  const debrisActual=removed-mass;
+  core.mass-=removed;core.debrisMass+=debrisActual;core.scars++;
+  // core reduction: height shrinks with long flakes, width with wide flakes
+  core.height=Math.max(18,core.height-length*0.04-(pred.termination==="overshot"?9:0));
+  core.width=Math.max(20,core.width-width*0.05);
+  core.depth=Math.max(16,core.depth-thickness*0.55);
+  const usable=(pred.termination==="feather"||pred.termination==="overshot")&&length>=28&&thickness<=14;
+  const rec={ok:true,termination:pred.termination,length,width,thickness,mass,debris:debrisActual,
+    usable,pInit:pred.pInit,angle:params.angle,energy:params.energy,depth:params.depth};
+  core.flakes.push(rec);
+  if(core.mass<25||core.height<26)core.exhausted=true;
+  return rec;
+}
+function coreStats(core){
+  const usable=core.flakes.filter(f=>f.usable);
+  const flakeMass=core.flakes.reduce((a,f)=>a+(f.mass||0),0);
+  const usableMass=usable.reduce((a,f)=>a+f.mass,0);
+  return{flakeCount:core.flakes.filter(f=>f.ok).length,usableCount:usable.length,
+    flakeMass,usableMass,debrisMass:core.debrisMass,
+    efficiency:core.initialMass>0?usableMass/core.initialMass:0,
+    remainingRatio:core.initialMass>0?core.mass/core.initialMass:0,
+    massBalance:core.mass+flakeMass+core.debrisMass};
+}
+
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const state={core:createCore("flint"),rng:mulberry32(7),last:null,lastParams:null};
+const TERM_ZH={feather:"羽毛終止 feather（理想）",hinge:"鉸鏈終止 hinge",step:"階梯終止 step",
+  overshot:"過衝 overshot（貫穿石核）",shattered:"震碎 shattered",crushed:"台面壓碎（未起裂）",none:"石核已耗盡"};
+function params(){return{angle:+$("inAngle").value,energy:+$("inEnergy").value,depth:+$("inDepth").value,hammer:$("inHammer").value};}
+function ctxOf(id){try{const c=$(id);return c&&c.getContext?c.getContext("2d"):null;}catch(e){return null;}}
+function refreshLabels(){
+  $("vAngle").textContent=$("inAngle").value+"°";
+  $("vEnergy").textContent=(+$("inEnergy").value).toFixed(1)+" J";
+  $("vDepth").textContent=$("inDepth").value+" mm";
+  const p=params(),c=state.core;
+  const pred=predictFlake(Object.assign({},p,{material:c.material,coreHeight:c.height,coreWidth:c.width,coreMass:c.mass}));
+  $("predict").innerHTML="預測（教學模型）：起裂機率 <b>"+(pred.pInit*100).toFixed(0)+"%</b>、石片長約 <b>"+
+    pred.length.toFixed(0)+" mm</b>、寬約 "+pred.width.toFixed(0)+" mm、厚約 "+pred.thickness.toFixed(1)+
+    " mm、終止型態 <b>"+TERM_ZH[pred.termination]+"</b>、Hertzian 錐半角 "+pred.coneHalfAngle.toFixed(0)+"°。";
+}
+function render(){
+  const c=state.core,s=coreStats(c);
+  $("stMass").textContent=c.mass.toFixed(0);
+  $("stSize").textContent=c.height.toFixed(0)+" × "+c.width.toFixed(0);
+  $("stFlakes").textContent=s.flakeCount+" / "+s.usableCount;
+  $("stEff").textContent=(s.efficiency*100).toFixed(1)+"%";
+  $("stScars").textContent=c.scars+" / "+c.failures;
+  $("massBar").style.width=(s.remainingRatio*100).toFixed(1)+"%";
+  let h="<tr><th>#</th><th>台面角</th><th>能量</th><th>長 mm</th><th>寬 mm</th><th>厚 mm</th><th>質量 g</th><th>終止型態</th><th>可用</th></tr>";
+  c.flakes.slice().reverse().forEach((f,i)=>{
+    h+="<tr><td>"+(c.flakes.length-i)+"</td><td>"+(f.angle!=null?f.angle+"°":"–")+"</td><td>"+
+      (f.energy!=null?f.energy+" J":"–")+"</td><td>"+f.length.toFixed(0)+"</td><td>"+f.width.toFixed(0)+
+      "</td><td>"+f.thickness.toFixed(1)+"</td><td>"+f.mass.toFixed(1)+"</td><td style='text-align:left'>"+
+      TERM_ZH[f.termination]+"</td><td>"+(f.usable?"✔":"—")+"</td></tr>";});
+  if(!c.flakes.length)h+="<tr><td colspan='9' style='text-align:left'>尚無紀錄，先打擊一下。</td></tr>";
+  $("tblFlakes").innerHTML=h;
+  drawCore();refreshLabels();
+}
+function drawCore(){
+  const ctx=ctxOf("cvCore");if(!ctx)return;const W=980,H=460;ctx.clearRect(0,0,W,H);
+  const c=state.core,p=state.lastParams||params();
+  const scale=Math.min(300/c.initialHeight,2.6);
+  const cw=c.width*scale*1.5,ch=c.height*scale,x0=300,y0=70;
+  // core body (rounded profile)
+  ctx.fillStyle="#3a4250";ctx.strokeStyle="#8b98ab";ctx.lineWidth=2;ctx.beginPath();
+  ctx.moveTo(x0,y0);ctx.lineTo(x0+cw*0.72,y0+8);
+  ctx.quadraticCurveTo(x0+cw,y0+ch*0.35,x0+cw*0.9,y0+ch*0.8);
+  ctx.quadraticCurveTo(x0+cw*0.6,y0+ch,x0+cw*0.2,y0+ch);
+  ctx.quadraticCurveTo(x0-14,y0+ch*0.6,x0,y0);ctx.closePath();ctx.fill();ctx.stroke();
+  // platform
+  ctx.strokeStyle="#e0a83c";ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(x0-6,y0);ctx.lineTo(x0+cw*0.72,y0+8);ctx.stroke();
+  ctx.fillStyle="#e0a83c";ctx.font="14px system-ui";ctx.textAlign="left";ctx.fillText("台面 platform",x0+cw*0.74,y0+12);
+  // strike point
+  const sx=x0+18+p.depth*3.2,sy=y0+2;
+  ctx.fillStyle="#e05c4c";ctx.beginPath();ctx.arc(sx,sy,7,0,7);ctx.fill();
+  ctx.fillStyle="#f2d8d5";ctx.fillText("打擊點",sx-52,sy-12);
+  // hammer arrow
+  ctx.strokeStyle="#e8ecf2";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(sx-46,sy-58);ctx.lineTo(sx-8,sy-10);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(sx-8,sy-10);ctx.lineTo(sx-22,sy-12);ctx.lineTo(sx-12,sy-24);ctx.closePath();ctx.fillStyle="#e8ecf2";ctx.fill();
+  // Hertzian cone (dashed)
+  const cone=coneHalfAngle(c.material)*Math.PI/180;
+  ctx.strokeStyle="#5cc8a0";ctx.setLineDash([6,5]);ctx.lineWidth=2;
+  [1,-1].forEach(sgn=>{ctx.beginPath();ctx.moveTo(sx,sy);
+    ctx.lineTo(sx+Math.sin(cone)*190*sgn*0.55,sy+Math.cos(cone)*190);ctx.stroke();});
+  ctx.setLineDash([]);ctx.fillStyle="#5cc8a0";ctx.fillText("Hertzian 錐",sx+120,sy+120);
+  // crack path from last flake (or prediction)
+  const pred=predictFlake(Object.assign({},p,{material:c.material,coreHeight:c.height,coreWidth:c.width,coreMass:c.mass}));
+  const L=(state.last&&state.last.ok?state.last.length:pred.length)*scale;
+  const term=state.last?state.last.termination:pred.termination;
+  ctx.strokeStyle="#e0a83c";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(sx,sy);
+  const bend=term==="hinge"?46:term==="step"?26:10;
+  ctx.quadraticCurveTo(sx-16,sy+L*0.55,sx-6+bend*(term==="feather"||term==="overshot"?-0.4:1),sy+L);
+  ctx.stroke();
+  ctx.fillStyle="#e0a83c";ctx.fillText("裂紋 → "+TERM_ZH[term],sx+16,sy+L+4);
+  // angle annotation
+  ctx.strokeStyle="#9aa7ba";ctx.lineWidth=1.5;ctx.beginPath();
+  ctx.arc(x0+4,y0+4,44,0.15,Math.PI-p.angle*Math.PI/180+0.15);ctx.stroke();
+  ctx.fillStyle="#9aa7ba";ctx.fillText("台面角 "+p.angle+"°",x0-118,y0+44);
+  ctx.fillText("石核 "+c.mass.toFixed(0)+" g · 高 "+c.height.toFixed(0)+" mm · 片疤 "+c.scars,x0,y0+ch+34);
+}
+function doStrike(){
+  const p=params();state.lastParams=p;
+  const rec=strike(state.core,p,state.rng);state.last=rec;
+  if(rec.ok)$("lastMsg").innerHTML="剝下石片：長 "+rec.length.toFixed(0)+" mm、質量 "+rec.mass.toFixed(1)+" g、"+
+    TERM_ZH[rec.termination]+(rec.usable?"，<span class='ok'>可用石片 ✔</span>":"。");
+  else if(rec.reason==="exhausted")$("lastMsg").innerHTML="<span class='warn'>石核已耗盡</span>，請換一顆新石核。";
+  else $("lastMsg").innerHTML="<span class='warn'>未起裂</span>：台面被壓碎，只掉下碎屑。試著加大能量、把台面角調回 70–85°，或打擊點離邊緣遠一點。";
+  render();return rec;
+}
+function reset(){
+  state.core=createCore($("inMat").value);state.rng=mulberry32(+$("inSeed").value||0);state.last=null;
+  $("lastMsg").textContent="新石核就緒（"+MATERIALS[state.core.material].name+"，"+state.core.mass.toFixed(0)+" g）。";
+  render();
+}
+["inAngle","inEnergy","inDepth","inHammer"].forEach(id=>$(id).addEventListener("input",()=>{state.lastParams=params();render();}));
+$("inMat").addEventListener("change",reset);
+$("btnStrike").addEventListener("click",doStrike);
+$("btnAuto").addEventListener("click",()=>{for(let i=0;i<10;i++)doStrike();});
+$("btnReset").addEventListener("click",reset);
+reset();
+window.__app={mulberry32,clamp,sigmoid,MATERIALS,HAMMERS,coneHalfAngle,angleEfficiency,predictFlake,
+  createCore,strike,coreStats,state,doStrike,reset,TERM_ZH};
+</script>
+</body>
+</html>
